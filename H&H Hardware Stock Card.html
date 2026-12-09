@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>H&H Hardware Stock Card</title>
+<meta name="claude:search" content="Stock card for a hardware shop. Shows the balance of each product (cements, wire, wheelbarrows, lime). Take a photo of the daily sales summary and it reads the sales and deducts them from stock, after you review. Also lets you receive stock and adjust counts, with a movement history.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#6b6a64;--ln:#e3e1d9;--ac:#b4361c;--acx:#fff;--ok:#1f7a4d;--warn:#c27a00;--bad:#b4361c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--card:#222220;--tx:#f1efe8;--mut:#a09e94;--ln:#363531;--ac:#e8573a;--acx:#fff;--ok:#4fc58a;--warn:#e8a838;--bad:#ef7b64}}
+:root[data-theme="dark"]{--bg:#161615;--card:#222220;--tx:#f1efe8;--mut:#a09e94;--ln:#363531;--ac:#e8573a;--acx:#fff;--ok:#4fc58a;--warn:#e8a838;--bad:#ef7b64}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:4px 0 0}.sub{color:var(--mut);font-size:13px;margin-bottom:12px}
+button,select,input{font:inherit;color:inherit}
+.btn{border:1px solid var(--ln);background:var(--card);border-radius:10px;padding:9px 12px;cursor:pointer}
+.pri{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600;width:100%;padding:14px;font-size:17px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:10px 0}
+.row{display:flex;align-items:center;gap:8px}.sp{flex:1}
+.bal{font-size:28px;font-weight:700;line-height:1}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid currentColor}
+.mut{color:var(--mut);font-size:13px}
+input[type=number],input[type=text],input[type=date],select{border:1px solid var(--ln);background:var(--bg);border-radius:8px;padding:8px;min-width:0}
+h2{font-size:15px;margin:22px 0 4px}
+.log{font-size:14px;padding:6px 0;border-bottom:1px solid var(--ln)}
+.neg{color:var(--bad)}.pos{color:var(--ok)}
+.panel{border:2px solid var(--ac)}
+#msg{margin:8px 0;font-size:14px}
+#lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center}
+#lock[hidden]{display:none}
+#lock input{font-size:24px;text-align:center;width:180px;letter-spacing:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>H&amp;H Hardware: Stock Card</h1>
+<div class="sub">Cement Depot, Limbe</div>
+<input type="file" id="pic" accept="image/*" capture="environment" hidden>
+<input type="file" id="pic2" accept="image/*" capture="environment" hidden>
+<button class="btn pri" id="snap">📷 Update from sales summary photo</button>
+<button class="btn pri" id="inv" style="margin-top:8px;background:var(--card);color:var(--tx)">🧾 Add stock from invoice photo</button>
+<input type="file" id="pic3" accept="image/*,.csv,.txt" hidden>
+<button class="btn pri" id="stk" style="margin-top:8px;background:var(--card);color:var(--tx)">📋 Stock take: upload stock sheet</button>
+<div id="msg" class="mut"></div>
+<div id="panel"></div>
+<div id="list"></div>
+<div class="row" style="margin-top:8px"><button class="btn" id="add">+ Add product</button></div>
+<h2>Recent movements</h2>
+<div id="log" class="mut">Nothing yet.</div>
+<h2>Backup &amp; security</h2>
+<div class="row"><button class="btn sp" id="bk">⬇ Download backup</button><button class="btn sp" id="rs">⬆ Restore backup</button></div>
+<div class="row" style="margin-top:8px"><button class="btn sp" id="pn">🔒 PIN</button></div>
+<input type="file" id="rsf" accept=".json,application/json" hidden>
+<div id="lock" hidden><b style="font-size:20px">H&amp;H Hardware</b><div class="mut">Enter your PIN</div><input type="password" id="lp" inputmode="numeric" maxlength="6"><button class="btn pri" id="lgo" style="width:180px">Unlock</button><div id="le" style="color:var(--bad)"></div><div class="mut">Forgot your PIN? Ask Claude to remove the PIN screen.</div></div>
+</main>
+<script>
+const DEF=[["Duracrete Cement 32.5",39000],["Njati Cement 32.5",39000],["Supaset Cement 32.5",45000],["Brickforce Wire 9\"",6500],["Meshwire A98 x 30m x 4mm",480000],["Heavy Duty Wheelbarrow",0],["Lasher Wheelbarrows",0],["Hydrated Lime",30000]];
+let S={items:DEF.map(([n,p])=>({n,p,s:0,low:10})),log:[]};
+let dbDoc=null;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n).toLocaleString('en-US');
+const today=()=>new Date().toISOString().slice(0,10);
+function say(t,bad){const m=$('#msg');m.textContent=t;m.style.color=bad?'var(--bad)':'';}
+
+function save(){
+  S.log=S.log.slice(0,300);
+  try{localStorage.setItem('hh_stock',JSON.stringify(S))}catch(e){}
+  if(dbDoc)dbDoc.set(JSON.parse(JSON.stringify(S))).catch(()=>say('Could not save online. Saved on this phone only.',1));
+}
+async function load(){
+  try{const b=localStorage.getItem('hh_stock');if(b)S=JSON.parse(b)}catch(e){}
+  render();
+  try{
+    const db=await claude.use('db');
+    if(!db)return;
+    dbDoc=db.doc('stock/main');
+    const snap=await dbDoc.get();
+    if(snap.exists&&!snap.metadata.fromCache){S=JSON.parse(JSON.stringify(snap.data()));render();}
+    else if(!snap.exists&&S.log.length){save();}
+  }catch(e){dbDoc=null}
+}
+
+function render(){
+  $('#list').innerHTML=S.items.map((it,i)=>{
+    const low=it.s<=it.low;
+    return `<div class="card"><div class="row"><div class="sp"><b>${esc(it.n)}</b><div class="mut">${it.p?'MK '+fmt(it.p):'price not set'}</div></div>
+    <div style="text-align:right"><div class="bal ${it.s<0?'neg':''}">${fmt(it.s)}</div>${low?`<span class="pill" style="color:var(--warn)">${it.s<0?'check count':'low stock'}</span>`:''}</div></div>
+    <div class="row" style="margin-top:10px"><button class="btn sp" data-a="in" data-i="${i}">+ Received</button><button class="btn sp" data-a="set" data-i="${i}">Set count</button></div></div>`}).join('');
+  $('#log').innerHTML=S.log.length?histHTML():'Nothing yet.';
+}
+
+$('#list').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const i=+b.dataset.i,it=S.items[i];
+  const set=b.dataset.a==='set';
+  $('#panel').innerHTML=`<div class="card panel"><b>${set?'Set count for ':'Received: '}${esc(it.n)}</b>
+  <div class="row" style="margin-top:8px"><span class="mut">Date</span><input type="date" id="dt" value="${today()}"></div>
+  <div class="row" style="margin-top:8px"><input type="number" id="q" inputmode="numeric" class="sp" placeholder="${set?'Counted quantity':'Quantity received'}"><button class="btn" id="ok">Save</button><button class="btn" id="no">Cancel</button></div></div>`;
+  $('#q').focus();
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{
+    const v=parseFloat($('#q').value);if(isNaN(v)||v<0)return;const dt=$('#dt').value||today();
+    if(set){const d=v-it.s;if(d)S.log.unshift({d:dt,t:'count set',n:it.n,q:d});it.s=v}
+    else{if(!v)return;it.s+=v;S.log.unshift({d:dt,t:'received',n:it.n,q:v})}
+    save();render();$('#panel').innerHTML='';
+  };
+});
+
+$('#add').onclick=()=>{
+  $('#panel').innerHTML=`<div class="card panel"><b>New product</b>
+  <div class="row" style="margin-top:8px"><input type="text" id="nn" class="sp" placeholder="Name"><input type="number" id="np" inputmode="numeric" placeholder="Price MK" style="width:110px"></div>
+  <div class="row" style="margin-top:8px"><button class="btn sp" id="ok">Add</button><button class="btn sp" id="no">Cancel</button></div></div>`;
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{const n=$('#nn').value.trim();if(!n)return;S.items.push({n,p:parseFloat($('#np').value)||0,s:0,low:10});save();render();$('#panel').innerHTML='';};
+};
+
+$('#snap').onclick=()=>choose('pic');
+$('#pic').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  say('Reading the sales summary…');
+  try{
+    const sample=await claude.use('sample');
+    if(!sample)throw new Error('Photo reading is not available here. Open this page inside Claude.');
+    const lim=await sample.limits();
+    if(!lim.images)throw new Error('Photo reading is not available for this account.');
+    const bmp=await createImageBitmap(f);const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+    const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+    const names=S.items.map(i=>i.n);
+    const prompt=`This photo is a hardware shop's daily sales summary. List every product SOLD and the quantity sold. Match each to exactly one name from this list: ${JSON.stringify(names)}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","qty":<number sold>,"raw":"<text as written on the page>"}]. Do not guess quantities you cannot read: leave those out. If the photo is not a sales summary return [].`;
+    const res=await sample.json(prompt,{images:[blob],modelTier:'default',cache:false});
+    review(Array.isArray(res)?res:[]);
+  }catch(err){say(err.message||'Could not read the photo. Try again with better light.',1)}
+};
+
+function review(rows){
+  if(!rows.length){say('No sales found in that photo. Try again, flat and well lit.',1);return}
+  say('');
+  const opts=sel=>`<option value="-1">— skip —</option>`+S.items.map((it,i)=>`<option value="${i}" ${i===sel?'selected':''}>${esc(it.n)}</option>`).join('');
+  $('#panel').innerHTML=`<div class="card panel"><b>Check before deducting</b>
+  <div class="row" style="margin:8px 0"><span class="mut">Sales date</span><input type="date" id="dt" value="${today()}"></div>
+  ${rows.map((r,j)=>`<div class="row" style="margin:6px 0"><select data-j="${j}" class="sp">${opts(S.items.findIndex(x=>x.n===r.product))}</select><input type="number" data-q="${j}" value="${esc(Number(r.qty)||0)}" style="width:80px" inputmode="numeric"></div><div class="mut" style="margin-top:-4px">read as: ${esc(r.raw||'')}</div>`).join('')}
+  <div class="row" style="margin-top:10px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Deduct from stock</button><button class="btn" id="no">Cancel</button></div></div>`;
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{
+    const d=$('#dt').value||today();let n=0;
+    rows.forEach((r,j)=>{
+      const i=+document.querySelector(`[data-j="${j}"]`).value,q=parseFloat(document.querySelector(`[data-q="${j}"]`).value);
+      if(i<0||!(q>0))return;
+      S.items[i].s-=q;S.log.unshift({d,t:'sold',n:S.items[i].n,q:-q});n++;
+    });
+    save();render();$('#panel').innerHTML='';say(n?`Stock updated: ${n} product${n>1?'s':''} deducted.`:'Nothing deducted.');
+  };
+}
+const BAGS_PER_TON=20;
+$('#inv').onclick=()=>choose('pic2');
+$('#pic2').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  say('Reading the invoice…');
+  try{
+    const sample=await claude.use('sample');
+    if(!sample)throw new Error('Photo reading is not available here. Open this page inside Claude.');
+    const lim=await sample.limits();
+    if(!lim.images)throw new Error('Photo reading is not available for this account.');
+    const bmp=await createImageBitmap(f);const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+    const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+    const prompt=`This photo is a supplier invoice or delivery note for a hardware shop. List every product RECEIVED with its quantity exactly as written and the unit exactly as written (for example bags, tons, pcs, rolls). Match each to exactly one name from this list: ${JSON.stringify(S.items.map(i=>i.n))}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","qty":<number>,"unit":"<unit as written>","raw":"<line as written>"}]. Ignore prices and totals. If the photo is not an invoice return [].`;
+    const res=await sample.json(prompt,{images:[blob],modelTier:'default',cache:false});
+    reviewIn(Array.isArray(res)?res:[]);
+  }catch(err){say(err.message||'Could not read the invoice. Try again with better light.',1)}
+};
+function toBags(r){
+  const q=Number(r.qty)||0,u=String(r.unit||'').trim().toLowerCase();
+  return /^(t|ton|tons|tonne|tonnes|mt)$/.test(u)?q*BAGS_PER_TON:q;
+}
+function reviewIn(rows){
+  if(!rows.length){say('No stock found on that invoice. Try again, flat and well lit.',1);return}
+  say('');
+  const opts=sel=>`<option value="-1">— skip —</option>`+S.items.map((it,i)=>`<option value="${i}" ${i===sel?'selected':''}>${esc(it.n)}</option>`).join('');
+  $('#panel').innerHTML=`<div class="card panel"><b>Check before adding stock</b>
+  <div class="mut">Tons are converted at ${BAGS_PER_TON} bags per ton.</div>
+  <div class="row" style="margin:8px 0"><span class="mut">Invoice date</span><input type="date" id="dt" value="${today()}"></div>
+  ${rows.map((r,j)=>`<div class="row" style="margin:6px 0"><select data-j="${j}" class="sp">${opts(S.items.findIndex(x=>x.n===r.product))}</select><input type="number" data-q="${j}" value="${esc(toBags(r))}" style="width:90px" inputmode="numeric"></div><div class="mut" style="margin-top:-4px">read as: ${esc(r.raw||'')} (${esc(r.qty)} ${esc(r.unit||'')}) → quantity in bags/pieces</div>`).join('')}
+  <div class="row" style="margin-top:10px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Add to stock</button><button class="btn" id="no">Cancel</button></div></div>`;
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{
+    const d=$('#dt').value||today();let n=0;
+    rows.forEach((r,j)=>{
+      const i=+document.querySelector(`[data-j="${j}"]`).value,q=parseFloat(document.querySelector(`[data-q="${j}"]`).value);
+      if(i<0||!(q>0))return;
+      S.items[i].s+=q;S.log.unshift({d,t:'received (invoice)',n:S.items[i].n,q:q});n++;
+    });
+    save();render();$('#panel').innerHTML='';say(n?`Stock updated: ${n} product${n>1?'s':''} added.`:'Nothing added.');
+  };
+}
+$('#stk').onclick=()=>choose('pic3');
+function choose(id){if(id!=='pic3')return tray(id);
+  $('#panel').innerHTML=`<div class="card panel"><b>Add the photo</b><div class="row" style="margin-top:8px"><button class="btn sp" id="cam">📷 Take photo</button><button class="btn sp" id="up">🖼 Upload</button><button class="btn" id="no">Cancel</button></div></div>`;
+  const go=cam=>{const el=$('#'+id);if(cam)el.setAttribute('capture','environment');else el.removeAttribute('capture');$('#panel').innerHTML='';el.click();};
+  $('#cam').onclick=()=>go(true);
+  $('#up').onclick=()=>go(false);
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+}
+function histHTML(){
+  const rows=S.log.map((l,k)=>({l,k})).sort((a,b)=>b.l.d>a.l.d?1:b.l.d<a.l.d?-1:a.k-b.k).slice(0,80);
+  let last='';
+  return rows.map(({l})=>{
+    const h=l.d!==last?`<div style="font-weight:600;margin-top:10px;color:var(--tx)">${esc(l.d)}</div>`:'';
+    last=l.d;
+    return h+`<div class="log"><span class="${l.q<0?'neg':'pos'}">${l.q>0?'+':''}${fmt(l.q)}</span> ${esc(l.n)} <span class="mut">· ${esc(l.t)}</span></div>`;
+  }).join('');
+}
+$('#pic3').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  say('Reading the stock sheet…');
+  try{
+    const sample=await claude.use('sample');
+    if(!sample)throw new Error('Sheet reading is not available here. Open this page inside Claude.');
+    const base=`This is a hardware shop's physical stock take sheet. List each product with the quantity COUNTED. Match each to exactly one name from this list: ${JSON.stringify(S.items.map(i=>i.n))}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","counted":<number>,"unit":"<unit as written, e.g. bags, tons, pcs>","raw":"<line as written>"}]. Do not guess counts you cannot read. If it is not a stock sheet return [].`;
+    let res;
+    if(f.type.startsWith('image/')){
+      const lim=await sample.limits();
+      if(!lim.images)throw new Error('Photo reading is not available for this account.');
+      const bmp=await createImageBitmap(f);const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+      const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+      c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+      const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+      res=await sample.json(base,{images:[blob],modelTier:'default',cache:false});
+    }else{
+      const t=(await f.text()).slice(0,20000);
+      res=await sample.json(base+'\n\nSheet contents:\n'+t,{modelTier:'default',cache:false});
+    }
+    reconcile(Array.isArray(res)?res:[]);
+  }catch(err){say(err.message||'Could not read the sheet. Try again with better light.',1)}
+};
+function reconcile(res){
+  if(!res.length){say('No counts found on that sheet. Try again, flat and well lit.',1);return}
+  say('');
+  const cnt={},un=[];
+  res.forEach(r=>{
+    const i=S.items.findIndex(x=>x.n===r.product),q=toBags({qty:r.counted,unit:r.unit});
+    if(i<0||isNaN(q)){un.push(r.raw||'?');return}
+    cnt[i]=(cnt[i]||0)+q;
+  });
+  $('#panel').innerHTML=`<div class="card panel"><b>Stock take check</b>
+  <div class="row" style="margin:8px 0"><span class="mut">Stock take date</span><input type="date" id="dt" value="${today()}"></div>
+  <div id="ban" style="margin:8px 0;font-weight:600"></div>
+  ${S.items.map((it,i)=>`<div class="row" style="margin:6px 0"><div class="sp">${esc(it.n)}<div class="mut">system: ${fmt(it.s)}</div></div><div style="text-align:right"><input type="number" data-c="${i}" value="${cnt[i]===undefined?'':cnt[i]}" placeholder="count" style="width:90px" inputmode="numeric"><div id="st${i}" class="mut"></div></div></div>`).join('')}
+  ${un.length?`<div class="mut" style="margin-top:8px">Could not match to a product: ${un.map(esc).join('; ')}</div>`:''}
+  <div class="row" style="margin-top:10px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Update system stock to match sheet</button><button class="btn" id="no">Close</button></div></div>`;
+  let armed=false;
+  const upd=()=>{
+    let bad=0,nc=0;
+    S.items.forEach((it,i)=>{
+      const inp=document.querySelector(`[data-c="${i}"]`),st=$('#st'+i),v=inp.value===''?null:parseFloat(inp.value);
+      if(v===null||isNaN(v)){nc++;st.textContent='not counted';st.style.color='var(--mut)';return}
+      const d=v-it.s;
+      if(d===0){st.textContent='✓ matches';st.style.color='var(--ok)'}
+      else{bad++;st.textContent=(d>0?'+':'')+fmt(d)+(d>0?' over':' short');st.style.color='var(--bad)'}
+    });
+    const b=$('#ban');
+    if(!bad&&!nc){b.textContent='✓ All in order. Stock matches the sheet.';b.style.color='var(--ok)'}
+    else{b.textContent=(bad?`⚠ ${bad} discrepanc${bad>1?'ies':'y'}`:'✓ No discrepancies')+(nc?` · ${nc} not on the sheet`:'');b.style.color=bad?'var(--bad)':'var(--warn)'}
+    $('#ok').disabled=!bad;$('#ok').style.opacity=bad?1:.4;
+    armed=false;$('#ok').textContent='Update system stock to match sheet';
+  };
+  document.querySelectorAll('[data-c]').forEach(x=>x.oninput=upd);
+  upd();
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{
+    if(!armed){armed=true;$('#ok').textContent='Tap again to confirm';return}
+    let n=0;
+    S.items.forEach((it,i)=>{
+      const v=parseFloat(document.querySelector(`[data-c="${i}"]`).value);
+      if(isNaN(v)||v===it.s)return;
+      S.log.unshift({d:$('#dt').value||today(),t:'stock take adjustment',n:it.n,q:v-it.s});it.s=v;n++;
+    });
+    save();render();$('#panel').innerHTML='';say(`Stock take saved: ${n} balance${n>1?'s':''} corrected.`);
+  };
+}
+const Q={pic:[],pic2:[]};
+['pic','pic2'].forEach(id=>{$('#'+id).onchange=e=>{
+  const fs=[...e.target.files];e.target.value='';
+  if(fs.length){Q[id].push(...fs);}
+  tray(id);
+};});
+function tray(id){
+  const n=Q[id].length,what=id==='pic'?'Sales summary':'Invoice';
+  $('#panel').innerHTML=`<div class="card panel"><b>${what} photos: ${n} added</b>
+  <div class="mut">Add every page, one after the other.</div>
+  <div class="row" style="margin-top:8px"><button class="btn sp" id="cam">📷 Take photo</button><button class="btn sp" id="up">🖼 Upload (several)</button></div>
+  <div class="row" style="margin-top:8px"><button class="btn pri sp" id="rd" style="padding:10px;font-size:16px" ${n?'':'disabled'}>Read ${n||''} photo${n===1?'':'s'}</button><button class="btn" id="rm" ${n?'':'disabled'}>Undo last</button><button class="btn" id="cl">Cancel</button></div></div>`;
+  const go=cam=>{const el=$('#'+id);el.multiple=!cam;if(cam)el.setAttribute('capture','environment');else el.removeAttribute('capture');el.click();};
+  $('#cam').onclick=()=>go(true);
+  $('#up').onclick=()=>go(false);
+  $('#rm').onclick=()=>{Q[id].pop();tray(id)};
+  $('#cl').onclick=()=>{Q[id]=[];$('#panel').innerHTML=''};
+  $('#rd').onclick=()=>readMany(id);
+}
+async function toBlob(f){
+  const bmp=await createImageBitmap(f),k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+  return new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+}
+async function readMany(id){
+  const files=Q[id].slice(),sales=id==='pic';
+  if(!files.length)return;
+  say(`Reading ${files.length} photo${files.length>1?'s':''}…`);$('#panel').innerHTML='';
+  try{
+    const sample=await claude.use('sample');
+    if(!sample)throw new Error('Photo reading is not available here. Open this page inside Claude.');
+    const lim=await sample.limits();
+    if(!lim.images)throw new Error('Photo reading is not available for this account.');
+    if(files.length>lim.images.maxCount)throw new Error(`Up to ${lim.images.maxCount} photos at a time. Remove some and read the rest next.`);
+    const blobs=await Promise.all(files.map(toBlob));
+    const names=JSON.stringify(S.items.map(i=>i.n));
+    const many=files.length>1?` There are ${files.length} photos: they are pages of the same document. Read them all and add up the quantities of the same product into one row.`:'';
+    const prompt=sales
+      ?`The photo${files.length>1?'s are':' is'} a hardware shop's daily sales summary. List every product SOLD and the quantity sold.${many} Match each to exactly one name from this list: ${names}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","qty":<number sold>,"raw":"<text as written>"}]. Do not guess quantities you cannot read. If it is not a sales summary return [].`
+      :`The photo${files.length>1?'s are':' is'} a supplier invoice or delivery note for a hardware shop. List every product RECEIVED with its quantity exactly as written and the unit exactly as written (for example bags, tons, pcs, rolls).${many} Match each to exactly one name from this list: ${names}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","qty":<number>,"unit":"<unit as written>","raw":"<line as written>"}]. Ignore prices and totals. If it is not an invoice return [].`;
+    const res=await sample.json(prompt,{images:blobs,modelTier:'default',cache:false});
+    Q[id]=[];
+    const arr=Array.isArray(res)?res:[];
+    sales?review(arr):reviewIn(arr);
+  }catch(err){say(err.message||'Could not read the photos. Try again with better light.',1);tray(id)}
+}
+$('#bk').onclick=async()=>{
+  const data=JSON.stringify({app:'hh-stock',saved:new Date().toISOString(),S},null,1);
+  try{
+    const d=await claude.use('downloads');
+    if(!d)throw new Error('none');
+    await d.save({filename:`hh-stock-backup-${today()}.json`,data});
+    say('Backup saved. Keep the file safe (for example send it to yourself on WhatsApp).');
+  }catch(e){
+    say('The backup file was not saved. You can copy the text below and keep it in a note.',1);
+    $('#panel').innerHTML='<div class="card panel"><b>Backup text</b><textarea id="bt" rows="6" style="width:100%;margin-top:8px" readonly></textarea></div>';
+    $('#bt').value=data;
+  }
+};
+$('#rs').onclick=()=>$('#rsf').click();
+$('#rsf').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const j=JSON.parse(await f.text()),s=j.S||j;
+    if(!Array.isArray(s.items)||!Array.isArray(s.log))throw new Error('bad');
+    $('#panel').innerHTML=`<div class="card panel"><b>Restore this backup?</b><div class="mut">${s.items.length} products, ${s.log.length} movements${j.saved?' · saved '+esc(String(j.saved).slice(0,10)):''}. This replaces what is in the app now.</div><div class="row" style="margin-top:8px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Restore</button><button class="btn" id="no">Cancel</button></div></div>`;
+    $('#no').onclick=()=>$('#panel').innerHTML='';
+    $('#ok').onclick=()=>{
+      S={items:s.items.map(i=>({n:String(i.n),p:Number(i.p)||0,s:Number(i.s)||0,low:Number(i.low)||10})),log:s.log.map(l=>({d:String(l.d),t:String(l.t),n:String(l.n),q:Number(l.q)||0}))};
+      save();render();$('#panel').innerHTML='';say('Backup restored.');
+    };
+  }catch(err){say('That file is not a stock backup.',1)}
+};
+async function hp(p){
+  const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('hh:'+p));
+  return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+function getPin(){try{return localStorage.getItem('hh_pin')}catch(e){return null}}
+function lockIfPin(){if(getPin()){$('#lock').hidden=false;$('#lp').value='';$('#le').textContent='';}}
+$('#lgo').onclick=async()=>{
+  try{if(await hp($('#lp').value)===getPin()){$('#lock').hidden=true;return}}catch(e){}
+  $('#le').textContent='Wrong PIN';$('#lp').value='';
+};
+$('#lp').onkeydown=e=>{if(e.key==='Enter')$('#lgo').click()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lockIfPin()});
+$('#pn').onclick=()=>{
+  const has=!!getPin();
+  $('#panel').innerHTML=`<div class="card panel"><b>${has?'Change PIN':'Set a PIN'}</b><div class="row" style="margin-top:8px"><input type="password" id="np1" inputmode="numeric" maxlength="6" placeholder="4 to 6 digits" class="sp"><button class="btn" id="ok">Save</button></div><div class="row" style="margin-top:8px">${has?'<button class="btn sp" id="rmp">Remove PIN</button>':''}<button class="btn sp" id="no">Cancel</button></div><div class="mut" style="margin-top:6px">The PIN locks this page on this phone. It keeps casual viewers out; it is not strong security.</div></div>`;
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  if(has)$('#rmp').onclick=()=>{try{localStorage.removeItem('hh_pin')}catch(e){}$('#panel').innerHTML='';say('PIN removed.')};
+  $('#ok').onclick=async()=>{
+    const v=$('#np1').value;
+    if(!/^\d{4,6}$/.test(v)){say('PIN must be 4 to 6 digits.',1);return}
+    try{localStorage.setItem('hh_pin',await hp(v));$('#panel').innerHTML='';say('PIN saved. The page locks when you leave it.')}
+    catch(e){say('Could not save the PIN on this phone.',1)}
+  };
+};
+lockIfPin();
+load();
+</script>
+</body>
+</html>
