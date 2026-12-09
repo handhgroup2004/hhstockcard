@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>H&H Hardware Stock Card</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#6b6a64;--ln:#e3e1d9;--ac:#b4361c;--acx:#fff;--ok:#1f7a4d;--warn:#c27a00;--bad:#b4361c}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--card:#222220;--tx:#f1efe8;--mut:#a09e94;--ln:#363531;--ac:#e8573a;--acx:#fff;--ok:#4fc58a;--warn:#e8a838;--bad:#ef7b64}}
+:root[data-theme="dark"]{--bg:#161615;--card:#222220;--tx:#f1efe8;--mut:#a09e94;--ln:#363531;--ac:#e8573a;--acx:#fff;--ok:#4fc58a;--warn:#e8a838;--bad:#ef7b64}
+*{box-sizing:border-box}
+html{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:4px 0 0}.sub{color:var(--mut);font-size:13px;margin-bottom:12px}
+button,select,input,textarea{font:inherit;color:inherit}
+.btn{border:1px solid var(--ln);background:var(--card);border-radius:10px;padding:9px 12px;cursor:pointer}
+.pri{background:var(--ac);color:var(--acx);border-color:var(--ac);font-weight:600;width:100%;padding:14px;font-size:17px}
+.alt{background:var(--card);color:var(--tx);margin-top:8px}
+.card{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:10px 0}
+.row{display:flex;align-items:center;gap:8px}.sp{flex:1}
+.bal{font-size:28px;font-weight:700;line-height:1}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid currentColor}
+.mut{color:var(--mut);font-size:13px}
+input[type=number],input[type=text],input[type=date],input[type=password],select{border:1px solid var(--ln);background:var(--bg);border-radius:8px;padding:8px;min-width:0}
+h2{font-size:15px;margin:22px 0 4px}
+.log{font-size:14px;padding:6px 0;border-bottom:1px solid var(--ln)}
+.neg{color:var(--bad)}.pos{color:var(--ok)}
+.panel{border:2px solid var(--ac)}
+#msg{margin:8px 0;font-size:14px}
+#cs{font-size:12px;color:var(--mut)}
+.ov{position:fixed;inset:0;z-index:50;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center}
+.ov input{font-size:20px;text-align:center;width:240px}
+#lock input{font-size:24px;width:180px;letter-spacing:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>H&amp;H Hardware: Stock Card</h1>
+<div class="sub">Cement Depot, Limbe &middot; <span id="cs">Starting...</span></div>
+<input type="file" id="fi" hidden>
+<button class="btn pri" id="snap">📷 Update from sales summary photo</button>
+<button class="btn pri alt" id="inv">🧾 Add stock from invoice photo</button>
+<button class="btn pri alt" id="stk">📋 Stock take: upload stock sheet</button>
+<div id="msg" class="mut"></div>
+<div id="panel"></div>
+<div id="scans"></div>
+<div id="list"></div>
+<div class="row" style="margin-top:8px"><button class="btn" id="add">+ Add product</button></div>
+<h2>Recent movements</h2>
+<div id="log" class="mut">Nothing yet.</div>
+<h2>Photo reading (this device only)</h2>
+<div id="keyc"></div>
+<h2>Backup &amp; security</h2>
+<div class="row"><button class="btn sp" id="bk">⬇ Download backup</button><button class="btn sp" id="rs">⬆ Restore backup</button></div>
+<div class="row" style="margin-top:8px"><button class="btn sp" id="pn">🔒 PIN</button><button class="btn sp" id="so">Sign out</button></div>
+<input type="file" id="rsf" accept=".json,application/json" hidden>
+</main>
+
+<div id="login" class="ov"><b style="font-size:20px">H&amp;H Hardware</b><div class="mut">Sign in (same username and password as the transport app)</div>
+<input type="text" id="lu" placeholder="Username" autocomplete="username" autocapitalize="none"><input type="password" id="lpw" placeholder="Password" autocomplete="current-password">
+<button class="btn pri" id="lin" style="width:240px">Sign in</button><div id="lm" style="color:var(--bad)"></div></div>
+
+<div id="lock" class="ov"><b style="font-size:20px">H&amp;H Hardware</b><div class="mut">Enter your PIN</div><input type="password" id="lp" inputmode="numeric" maxlength="6"><button class="btn pri" id="lgo" style="width:180px">Unlock</button><div id="le" style="color:var(--bad)"></div></div>
+
+<script>
+const DEF=[["Duracrete Cement 32.5",39000],["Njati Cement 32.5",39000],["Supaset Cement 42.5",45000],["Brickforce Wire 9\"",6500],["Meshwire A98 x 30m x 4mm",480000],["Heavy Duty Wheelbarrow",0],["Lasher Wheelbarrows",0],["Hydrated Lime",30000]];
+const BAGS_PER_TON=20;
+const BAKED={apiKey:"AIzaSyAgWavS79aoJNUuvCoA7omvPVI4xdSZQXc",authDomain:"hhtransport-63c7f.firebaseapp.com",projectId:"hhtransport-63c7f",storageBucket:"hhtransport-63c7f.firebasestorage.app",messagingSenderId:"495236583741",appId:"1:495236583741:web:68655cbabe733cc91f7554"};
+const CN={items:'tr_sitems',log:'tr_slog',scans:'tr_sscans'},COLLS=['items','log','scans'];
+const CLOUD={on:false,last:{},F:null,fs:null,Z:null,auth:null,user:null,unsubs:[]};
+let db={items:[],log:[],scans:[]},seq=0;
+const Q={sales:[],inv:[],count:[]},busy={};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n).toLocaleString('en-US');
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const slug=s=>'p-'+String(s).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+const find=(a,id)=>a.find(x=>x.id===id);
+function say(t,bad){const m=$('#msg');m.textContent=t;m.style.color=bad?'var(--bad)':'';}
+function cs(t,ok){const e=$('#cs');e.textContent=t;e.style.color=ok===false?'var(--bad)':'';}
+function toPanel(h){const p=$('#panel');p.innerHTML=h;p.scrollIntoView({block:'nearest'})}
+function apiKey(){try{return localStorage.getItem('hhKey')||''}catch(e){return ''}}
+
+/* ---------- storage ---------- */
+function persist(){try{localStorage.setItem('hhStock',JSON.stringify({items:db.items,log:db.log}))}catch(e){say('Could not save on this phone. Download a backup.',1)}}
+function save(){persist();cloudPush()}
+function load(){
+  try{const b=JSON.parse(localStorage.getItem('hhStock')||'null');if(b){db.items=b.items||[];db.log=b.log||[]}}catch(e){}
+  if(!db.items.length){db.items=DEF.map(([n,p])=>({id:slug(n),n,p,low:10}));persist()}
+}
+function addMove(id,d,t,q){const it=find(db.items,id);db.log.push({id:uid(),d,t,i:id,n:it?it.n:'?',q,ts:Date.now()+(seq++)})}
+function balances(){const b={};db.log.forEach(l=>{b[l.i]=(b[l.i]||0)+l.q});return b}
+
+/* ---------- render ---------- */
+function render(){
+  const b=balances();
+  $('#list').innerHTML=db.items.map(it=>{const s=b[it.id]||0,low=s<=it.low;
+    return `<div class="card"><div class="row"><div class="sp"><b>${esc(it.n)}</b><div class="mut">${it.p?'MK '+fmt(it.p):'price not set'}</div></div>
+    <div style="text-align:right"><div class="bal ${s<0?'neg':''}">${fmt(s)}</div>${low?`<span class="pill" style="color:var(--warn)">${s<0?'check count':'low stock'}</span>`:''}</div></div>
+    <div class="row" style="margin-top:10px"><button class="btn sp" data-a="in" data-i="${esc(it.id)}">+ Received</button><button class="btn sp" data-a="set" data-i="${esc(it.id)}">Set count</button></div></div>`}).join('');
+  $('#log').innerHTML=db.log.length?histHTML():'Nothing yet.';
+  renderScans();renderKey();
+}
+function histHTML(){
+  const rows=db.log.slice().sort((a,b)=>b.d>a.d?1:b.d<a.d?-1:(b.ts||0)-(a.ts||0)).slice(0,80);let last='';
+  return rows.map(l=>{const h=l.d!==last?`<div style="font-weight:600;margin-top:10px;color:var(--tx)">${esc(l.d)}</div>`:'';last=l.d;
+    return h+`<div class="log"><span class="${l.q<0?'neg':'pos'}">${l.q>0?'+':''}${fmt(l.q)}</span> ${esc(l.n)} <span class="mut">· ${esc(l.t)}</span></div>`}).join('');
+}
+const KIND={sales:'Sales summary',inv:'Supplier invoice',count:'Stock sheet'};
+function renderScans(){
+  const l=db.scans.slice().sort((a,b)=>b.ts-a.ts);
+  $('#scans').innerHTML=l.length?'<h2>Photos to review</h2>'+l.map(sc=>{
+    const n=(sc.data||[]).length,th=(sc.imgs&&sc.imgs[0])?`<img src="${sc.imgs[0]}" alt="" style="width:52px;height:52px;object-fit:cover;border-radius:6px;float:left;margin-right:10px">`:'';
+    const pg=(sc.imgs||[]).length>1?` (${sc.imgs.length} photos)`:'';
+    let body;
+    if(sc.st==='done')body=`<b>${KIND[sc.kind]||'Photo'}${pg}</b> - ${n} line${n===1?'':'s'} found<div class="mut">${new Date(sc.ts).toLocaleString()}</div><button class="btn" style="margin-top:6px" data-a="scUse" data-i="${sc.id}">Review &amp; apply</button>`;
+    else if(sc.st==='error')body=`<b style="color:var(--bad)">Could not read ${KIND[sc.kind]||'photo'}</b><div class="mut">${esc(sc.err||'')}</div>${apiKey()?`<button class="btn" style="margin-top:6px" data-a="scRetry" data-i="${sc.id}">Try again</button>`:''}`;
+    else body=`<b>${sc.st==='reading'?'Reading':'Waiting to be read'}: ${KIND[sc.kind]||'photo'}${pg}</b><div class="mut">Sent ${new Date(sc.ts).toLocaleString()}${sc.st==='pending'&&!apiKey()?' - it is read when the app is open on the laptop that has the key saved.':''}</div>`;
+    return `<div class="card" style="overflow:hidden"><button class="btn" style="float:right;padding:4px 8px;font-size:13px" data-a="scDel" data-i="${sc.id}">discard</button>${th}${body}</div>`}).join(''):'';
+}
+function renderKey(){
+  const k=apiKey();
+  $('#keyc').innerHTML=`<div class="card"><div class="mut">${k?'A key is saved on this device, so photos sent from phones are read here while this page is open.':'On the laptop that will read photos, paste your Anthropic API key. It stays in this browser only - it is not synced, backed up or visible on phones.'}</div>
+  <input type="password" id="ak" autocomplete="off" placeholder="${k?'Key saved - paste a new one to replace it':'sk-ant-...'}" style="width:100%;margin-top:8px">
+  <div class="row" style="margin-top:8px"><button class="btn sp" id="sk">Save key</button>${k?'<button class="btn sp" id="ck">Remove key</button>':''}</div></div>`;
+  $('#sk').onclick=()=>{const v=($('#ak').value||'').trim();if(!/^sk-ant-/.test(v)){alert('That does not look like an Anthropic key (it starts with sk-ant-).');return}
+    try{localStorage.setItem('hhKey',v)}catch(e){alert('This browser could not save the key.');return}alert('Key saved on this device.');renderKey();renderScans();processScans()};
+  if(k)$('#ck').onclick=()=>{if(confirm('Remove the key from this device?')){try{localStorage.removeItem('hhKey')}catch(e){}renderKey();renderScans()}};
+}
+function refreshUI(){processScans();render()}
+
+/* ---------- manual stock actions ---------- */
+$('#list').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const it=find(db.items,b.dataset.i);if(!it)return;const set=b.dataset.a==='set';
+  toPanel(`<div class="card panel"><b>${set?'Set count for ':'Received: '}${esc(it.n)}</b>
+  <div class="row" style="margin-top:8px"><span class="mut">Date</span><input type="date" id="dt" value="${today()}"></div>
+  <div class="row" style="margin-top:8px"><input type="number" id="q" inputmode="numeric" class="sp" placeholder="${set?'Counted quantity':'Quantity received'}"><button class="btn" id="ok">Save</button><button class="btn" id="no">Cancel</button></div></div>`);
+  $('#q').focus();$('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{
+    const v=parseFloat($('#q').value);if(isNaN(v)||v<0)return;const dt=$('#dt').value||today();
+    if(set){const d=v-(balances()[it.id]||0);if(d)addMove(it.id,dt,'count set',d)}
+    else{if(!v)return;addMove(it.id,dt,'received',v)}
+    save();render();$('#panel').innerHTML='';
+  };
+});
+$('#add').onclick=()=>{
+  toPanel(`<div class="card panel"><b>New product</b>
+  <div class="row" style="margin-top:8px"><input type="text" id="nn" class="sp" placeholder="Name"><input type="number" id="np" inputmode="numeric" placeholder="Price MK" style="width:110px"></div>
+  <div class="row" style="margin-top:8px"><button class="btn sp" id="ok">Add</button><button class="btn sp" id="no">Cancel</button></div></div>`);
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{const n=$('#nn').value.trim();if(!n)return;if(db.items.some(x=>x.n.toLowerCase()===n.toLowerCase())){say('That product already exists.',1);return}
+    db.items.push({id:uid(),n,p:parseFloat($('#np').value)||0,low:10});save();render();$('#panel').innerHTML='';};
+};
+
+/* ---------- photo capture and tray ---------- */
+const TITLE={sales:'Sales summary photos',inv:'Invoice photos',count:'Stock sheet (photos, CSV or text)'};
+$('#snap').onclick=()=>tray('sales');$('#inv').onclick=()=>tray('inv');$('#stk').onclick=()=>tray('count');
+function tray(kind){
+  const n=Q[kind].length;
+  toPanel(`<div class="card panel"><b>${TITLE[kind]}: ${n} added</b>
+  <div class="mut">Add every page, one after the other (up to 5). ${CLOUD.on?'They are sent to the laptop to be read.':''}</div>
+  <div class="row" style="margin-top:8px"><button class="btn sp" id="cam">📷 Take photo</button><button class="btn sp" id="up">🖼 Upload (several)</button></div>
+  <div class="row" style="margin-top:8px"><button class="btn pri sp" id="rd" style="padding:10px;font-size:16px" ${n?'':'disabled'}>Send ${n||''} for reading</button><button class="btn" id="rm" ${n?'':'disabled'}>Undo last</button><button class="btn" id="cl">Cancel</button></div></div>`);
+  const go=cam=>{const el=$('#fi');el.dataset.kind=kind;el.multiple=!cam;el.accept=kind==='count'&&!cam?'image/*,.csv,.txt':'image/*';if(cam)el.setAttribute('capture','environment');else el.removeAttribute('capture');el.click()};
+  $('#cam').onclick=()=>go(true);$('#up').onclick=()=>go(false);
+  $('#rm').onclick=()=>{Q[kind].pop();tray(kind)};
+  $('#cl').onclick=()=>{Q[kind]=[];$('#panel').innerHTML=''};
+  $('#rd').onclick=()=>sendScan(kind);
+}
+$('#fi').onchange=e=>{const kind=e.target.dataset.kind,fs=[...e.target.files];e.target.value='';if(kind&&fs.length)Q[kind].push(...fs);if(kind)tray(kind)};
+function pack(file,budget){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{
+  let sc=Math.min(1,1600/Math.max(im.width,im.height)),u=null;
+  for(let k=0;k<6;k++){const c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*sc));c.height=Math.max(1,Math.round(im.height*sc));c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    let q=.7;u=c.toDataURL('image/jpeg',q);while(u.length>budget&&q>.35){q-=.1;u=c.toDataURL('image/jpeg',q)}if(u.length<=budget)break;sc*=.8}
+  res(u)};im.onerror=()=>res(null);im.src=r.result};r.onerror=()=>res(null);r.readAsDataURL(file)})}
+async function sendScan(kind){
+  const files=Q[kind].slice();if(!files.length)return;
+  if(files.length>5){say('Up to 5 files at a time. Undo some and send the rest next.',1);return}
+  if(!CLOUD.on&&!apiKey()){say('Sign in so the laptop can read it, or save the key on this device (Photo reading section).',1);return}
+  say('Preparing...');
+  const imgs=[],isImg=f=>f.type.indexOf('image/')===0,budget=Math.floor(850000/Math.max(1,files.filter(isImg).length));let text='';
+  for(const f of files){
+    if(isImg(f)){const u=await pack(f,budget);if(!u){say('Could not read '+f.name,1);return}imgs.push(u)}
+    else text+=(await f.text()).slice(0,20000)+'\n';
+  }
+  db.scans.push({id:uid(),ts:Date.now(),kind,st:'pending',imgs,text:text.slice(0,20000),by:CLOUD.user?CLOUD.user.email:''});
+  Q[kind]=[];$('#panel').innerHTML='';save();render();
+  say(apiKey()?'Reading...':'Sent. It will be read on the laptop and then shows under "Photos to review".');processScans();
+}
+
+/* ---------- reading with Claude (runs on the device that has the key) ---------- */
+function promptFor(sc){
+  const names=JSON.stringify(db.items.map(i=>i.n)),n=(sc.imgs||[]).length,many=n>1?` There are ${n} photos: they are pages of the same document. Read them all and add up the quantities of the same product into one row.`:'';
+  if(sc.kind==='sales')return `The photo${n>1?'s are':' is'} a hardware shop's daily sales summary. List every product SOLD and the quantity sold.${many} Match each to exactly one name from this list: ${names}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","qty":<number sold>,"raw":"<text as written>"}]. Do not guess quantities you cannot read. If it is not a sales summary return [].`;
+  if(sc.kind==='inv')return `The photo${n>1?'s are':' is'} a supplier invoice or delivery note for a hardware shop. List every product RECEIVED with its quantity exactly as written and the unit exactly as written (for example bags, tons, pcs, rolls).${many} Match each to exactly one name from this list: ${names}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","qty":<number>,"unit":"<unit as written>","raw":"<line as written>"}]. Ignore prices and totals. If it is not an invoice return [].`;
+  return `This is a hardware shop's physical stock take sheet.${many} List each product with the quantity COUNTED. Match each to exactly one name from this list: ${names}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","counted":<number>,"unit":"<unit as written, e.g. bags, tons, pcs>","raw":"<line as written>"}]. Do not guess counts you cannot read. If it is not a stock sheet return [].`+(sc.text?'\n\nSheet contents:\n'+sc.text:'');
+}
+function processScans(){
+  const k=apiKey();if(!k)return;
+  db.scans.forEach(sc=>{const ok=sc.st==='pending'||(sc.st==='reading'&&Date.now()-(sc.rt||0)>180000);
+    if(!ok||busy[sc.id])return;busy[sc.id]=1;sc.st='reading';sc.rt=Date.now();save();readScan(sc.id,k)});
+}
+function readScan(id,k){
+  const sc=find(db.scans,id);
+  const fin=f=>{delete busy[id];const c=find(db.scans,id);if(!c)return;f(c);save();refreshUI()};
+  if(!sc){delete busy[id];return}
+  const content=(sc.imgs||[]).map(u=>{const m=/^data:(image\/[a-z+.-]+);base64,(.+)$/i.exec(u);return m?{type:'image',source:{type:'base64',media_type:m[1],data:m[2]}}:null}).filter(Boolean);
+  if(!content.length&&!sc.text){fin(c=>{c.st='error';c.err='Nothing to read.'});return}
+  content.push({type:'text',text:promptFor(sc)});
+  fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-sonnet-5-5',max_tokens:2500,messages:[{role:'user',content}]})})
+  .then(r=>r.text().then(t=>{if(!r.ok)throw new Error('Reading service error '+r.status+': '+t.slice(0,150));return JSON.parse(t)}))
+  .then(o=>{const t=(o.content||[]).map(x=>x.text||'').join(''),m=/\[[\s\S]*\]/.exec(t);if(!m)throw new Error('No stock lines were found in the photo.');const arr=JSON.parse(m[0]);fin(c=>{c.st='done';c.data=Array.isArray(arr)?arr:[]})})
+  .catch(e=>fin(c=>{c.st='error';c.err=String((e&&e.message)||e).slice(0,250)}));
+}
+
+/* ---------- review screens ---------- */
+function dropScan(id){db.scans=db.scans.filter(x=>x.id!==id)}
+const optsFor=sel=>`<option value="-1">— skip —</option>`+db.items.map(it=>`<option value="${esc(it.id)}" ${it.id===sel?'selected':''}>${esc(it.n)}</option>`).join('');
+const matchId=name=>{const m=db.items.find(x=>x.n===name);return m?m.id:''};
+function toBags(r){const q=Number(r.qty!==undefined?r.qty:r.counted)||0,u=String(r.unit||'').trim().toLowerCase();return /^(t|ton|tons|tonne|tonnes|mt)$/.test(u)?q*BAGS_PER_TON:q}
+$('#scans').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const sc=find(db.scans,b.dataset.i);if(!sc)return;
+  if(b.dataset.a==='scDel'){if(confirm('Discard this photo?')){dropScan(sc.id);save();render()}}
+  else if(b.dataset.a==='scRetry'){sc.st='pending';sc.err='';save();render();processScans()}
+  else if(b.dataset.a==='scUse'){const rows=Array.isArray(sc.data)?sc.data:[];
+    if(!rows.length){say('No lines were found in that photo. Discard it and try again, flat and well lit.',1);return}
+    say('');sc.kind==='sales'?reviewSales(sc,rows):sc.kind==='inv'?reviewIn(sc,rows):reconcile(sc,rows)}
+});
+function reviewSales(sc,rows){
+  toPanel(`<div class="card panel"><b>Check before deducting</b>
+  <div class="row" style="margin:8px 0"><span class="mut">Sales date</span><input type="date" id="dt" value="${today()}"></div>
+  ${rows.map((r,j)=>`<div class="row" style="margin:6px 0"><select data-j="${j}" class="sp">${optsFor(matchId(r.product))}</select><input type="number" data-q="${j}" value="${esc(Number(r.qty)||0)}" style="width:80px" inputmode="numeric"></div><div class="mut" style="margin-top:-4px">read as: ${esc(r.raw||'')}</div>`).join('')}
+  <div class="row" style="margin-top:10px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Deduct from stock</button><button class="btn" id="no">Cancel</button></div></div>`);
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{const d=$('#dt').value||today();let n=0;
+    rows.forEach((r,j)=>{const id=document.querySelector(`[data-j="${j}"]`).value,q=parseFloat(document.querySelector(`[data-q="${j}"]`).value);if(id==='-1'||!(q>0))return;addMove(id,d,'sold',-q);n++});
+    dropScan(sc.id);save();render();$('#panel').innerHTML='';say(n?`Stock updated: ${n} product${n>1?'s':''} deducted.`:'Nothing deducted.')};
+}
+function reviewIn(sc,rows){
+  toPanel(`<div class="card panel"><b>Check before adding stock</b><div class="mut">Tons are converted at ${BAGS_PER_TON} bags per ton.</div>
+  <div class="row" style="margin:8px 0"><span class="mut">Invoice date</span><input type="date" id="dt" value="${today()}"></div>
+  ${rows.map((r,j)=>`<div class="row" style="margin:6px 0"><select data-j="${j}" class="sp">${optsFor(matchId(r.product))}</select><input type="number" data-q="${j}" value="${esc(toBags(r))}" style="width:90px" inputmode="numeric"></div><div class="mut" style="margin-top:-4px">read as: ${esc(r.raw||'')} (${esc(r.qty)} ${esc(r.unit||'')}) → quantity in bags/pieces</div>`).join('')}
+  <div class="row" style="margin-top:10px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Add to stock</button><button class="btn" id="no">Cancel</button></div></div>`);
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{const d=$('#dt').value||today();let n=0;
+    rows.forEach((r,j)=>{const id=document.querySelector(`[data-j="${j}"]`).value,q=parseFloat(document.querySelector(`[data-q="${j}"]`).value);if(id==='-1'||!(q>0))return;addMove(id,d,'received (invoice)',q);n++});
+    dropScan(sc.id);save();render();$('#panel').innerHTML='';say(n?`Stock updated: ${n} product${n>1?'s':''} added.`:'Nothing added.')};
+}
+function reconcile(sc,res){
+  const cnt={},un=[],bal=balances();
+  res.forEach(r=>{const id=matchId(r.product),q=toBags({counted:r.counted,unit:r.unit});if(!id||isNaN(q)){un.push(r.raw||'?');return}cnt[id]=(cnt[id]||0)+q});
+  toPanel(`<div class="card panel"><b>Stock take check</b>
+  <div class="row" style="margin:8px 0"><span class="mut">Stock take date</span><input type="date" id="dt" value="${today()}"></div>
+  <div id="ban" style="margin:8px 0;font-weight:600"></div>
+  ${db.items.map((it,i)=>`<div class="row" style="margin:6px 0"><div class="sp">${esc(it.n)}<div class="mut">system: ${fmt(bal[it.id]||0)}</div></div><div style="text-align:right"><input type="number" data-c="${i}" value="${cnt[it.id]===undefined?'':cnt[it.id]}" placeholder="count" style="width:90px" inputmode="numeric"><div id="st${i}" class="mut"></div></div></div>`).join('')}
+  ${un.length?`<div class="mut" style="margin-top:8px">Could not match to a product: ${un.map(esc).join('; ')}</div>`:''}
+  <div class="row" style="margin-top:10px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Update system stock to match sheet</button><button class="btn" id="no">Close</button></div></div>`);
+  let armed=false;
+  const upd=()=>{let bad=0,nc=0;
+    db.items.forEach((it,i)=>{const inp=document.querySelector(`[data-c="${i}"]`),st=$('#st'+i),v=inp.value===''?null:parseFloat(inp.value);
+      if(v===null||isNaN(v)){nc++;st.textContent='not counted';st.style.color='var(--mut)';return}
+      const d=v-(bal[it.id]||0);
+      if(d===0){st.textContent='✓ matches';st.style.color='var(--ok)'}else{bad++;st.textContent=(d>0?'+':'')+fmt(d)+(d>0?' over':' short');st.style.color='var(--bad)'}});
+    const b=$('#ban');
+    if(!bad&&!nc){b.textContent='✓ All in order. Stock matches the sheet.';b.style.color='var(--ok)'}
+    else{b.textContent=(bad?`⚠ ${bad} discrepanc${bad>1?'ies':'y'}`:'✓ No discrepancies')+(nc?` · ${nc} not on the sheet`:'');b.style.color=bad?'var(--bad)':'var(--warn)'}
+    $('#ok').disabled=!bad;$('#ok').style.opacity=bad?1:.4;armed=false;$('#ok').textContent='Update system stock to match sheet'};
+  document.querySelectorAll('[data-c]').forEach(x=>x.oninput=upd);upd();
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  $('#ok').onclick=()=>{
+    if(!armed){armed=true;$('#ok').textContent='Tap again to confirm';return}
+    let n=0;const d=$('#dt').value||today();
+    db.items.forEach((it,i)=>{const v=parseFloat(document.querySelector(`[data-c="${i}"]`).value),cur=bal[it.id]||0;if(isNaN(v)||v===cur)return;addMove(it.id,d,'stock take adjustment',v-cur);n++});
+    dropScan(sc.id);save();render();$('#panel').innerHTML='';say(`Stock take saved: ${n} balance${n>1?'s':''} corrected.`)};
+}
+
+/* ---------- backup / restore ---------- */
+$('#bk').onclick=()=>{
+  const data=JSON.stringify({app:'hh-stock',v:2,saved:new Date().toISOString(),items:db.items,log:db.log},null,1);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download='hh-stock-backup-'+today()+'.json';a.click();
+  say('Backup downloaded. Keep the file safe (for example send it to yourself on WhatsApp).');
+};
+function convertBackup(j){
+  const s=j.S||j;if(!Array.isArray(s.items)||!Array.isArray(s.log))throw new Error('bad');
+  const oldFmt=s.items.some(i=>i&&i.s!==undefined&&!i.id),items=[],log=[],byName={};
+  s.items.forEach(i=>{const id=oldFmt?slug(i.n):(i.id||slug(i.n));const it={id,n:String(i.n),p:Number(i.p)||0,low:Number(i.low)||10};items.push(it);byName[it.n]=id});
+  if(oldFmt){
+    const sum={},first={};
+    s.log.forEach(l=>{const id=byName[l.n];if(!id)return;log.push({id:uid(),d:String(l.d),t:String(l.t),i:id,n:String(l.n),q:Number(l.q)||0,ts:Date.now()+(seq++)});sum[id]=(sum[id]||0)+(Number(l.q)||0);if(!first[id]||String(l.d)<first[id])first[id]=String(l.d)});
+    s.items.forEach(i=>{const id=byName[String(i.n)],open=(Number(i.s)||0)-(sum[id]||0);if(open)log.push({id:uid(),d:first[id]||today(),t:'opening balance',i:id,n:String(i.n),q:open,ts:Date.now()+(seq++)})});
+  }else s.log.forEach(l=>log.push({id:l.id||uid(),d:String(l.d),t:String(l.t),i:l.i||byName[l.n]||'',n:String(l.n),q:Number(l.q)||0,ts:Number(l.ts)||Date.now()+(seq++)}));
+  return{items,log};
+}
+$('#rs').onclick=()=>$('#rsf').click();
+$('#rsf').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const j=JSON.parse(await f.text()),c=convertBackup(j);
+    toPanel(`<div class="card panel"><b>Restore this backup?</b><div class="mut">${c.items.length} products, ${c.log.length} movements${j.saved?' · saved '+esc(String(j.saved).slice(0,10)):''}. This replaces the stock records on every synced device.</div><div class="row" style="margin-top:8px"><button class="btn pri sp" id="ok" style="padding:10px;font-size:16px">Restore</button><button class="btn" id="no">Cancel</button></div></div>`);
+    $('#no').onclick=()=>$('#panel').innerHTML='';
+    $('#ok').onclick=()=>{db.items=c.items;db.log=c.log;save();render();$('#panel').innerHTML='';say('Backup restored.')};
+  }catch(err){say('That file is not a stock backup.',1)}
+};
+
+/* ---------- PIN ---------- */
+async function hp(p){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('hh:'+p));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+function getPin(){try{return localStorage.getItem('hhStockPin')}catch(e){return null}}
+function lockIfPin(){if(getPin()){$('#lock').style.display='flex';$('#lp').value='';$('#le').textContent=''}}
+$('#lgo').onclick=async()=>{try{if(await hp($('#lp').value)===getPin()){$('#lock').style.display='none';return}}catch(e){}$('#le').textContent='Wrong PIN';$('#lp').value=''};
+$('#lp').onkeydown=e=>{if(e.key==='Enter')$('#lgo').click()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)lockIfPin()});
+$('#pn').onclick=()=>{
+  const has=!!getPin();
+  toPanel(`<div class="card panel"><b>${has?'Change PIN':'Set a PIN'}</b><div class="row" style="margin-top:8px"><input type="password" id="np1" inputmode="numeric" maxlength="6" placeholder="4 to 6 digits" class="sp"><button class="btn" id="ok">Save</button></div><div class="row" style="margin-top:8px">${has?'<button class="btn sp" id="rmp">Remove PIN</button>':''}<button class="btn sp" id="no">Cancel</button></div><div class="mut" style="margin-top:6px">The PIN locks this page on this device. It keeps casual viewers out; it is not strong security.</div></div>`);
+  $('#no').onclick=()=>$('#panel').innerHTML='';
+  if(has)$('#rmp').onclick=()=>{try{localStorage.removeItem('hhStockPin')}catch(e){}$('#panel').innerHTML='';say('PIN removed.')};
+  $('#ok').onclick=async()=>{const v=$('#np1').value;if(!/^\d{4,6}$/.test(v)){say('PIN must be 4 to 6 digits.',1);return}
+    try{localStorage.setItem('hhStockPin',await hp(v));$('#panel').innerHTML='';say('PIN saved. The page locks when you leave it.')}catch(e){say('Could not save the PIN on this device.',1)}};
+};
+
+/* ---------- cloud sync (same Firebase project and sign-in as the transport app) ---------- */
+function fbCfg(){try{const l=JSON.parse(localStorage.getItem('hhTfb')||'null');if(l)return l}catch(e){}return BAKED}
+function uemail(u){u=(u||'').trim().toLowerCase();if(u.indexOf('@')>-1)return u;u=u.replace(/[^a-z0-9._-]/g,'');return u?u+'@hhtransport.app':''}
+function authErr(e){const c=e&&e.code||'',m={'auth/invalid-credential':'Wrong username or password.','auth/wrong-password':'Wrong username or password.','auth/user-not-found':'Wrong username or password.','auth/invalid-email':'Enter a valid username.','auth/network-request-failed':'No internet connection.','auth/too-many-requests':'Too many tries. Wait a few minutes.'};$('#lm').textContent=m[c]||('Could not sign in ('+(c||'error')+')')}
+function cloudErr(e){cs('Sync error: '+(e&&e.code==='permission-denied'?'permission denied - add the Firestore rules for the stock collections':(e&&(e.code||e.message))||'unknown'),false)}
+$('#lin').onclick=()=>{const em=uemail($('#lu').value),pw=$('#lpw').value;if(!em||!pw){$('#lm').textContent='Enter your username and password.';return}
+  if(!CLOUD.auth){$('#lm').textContent='Still connecting. Check your internet and try again.';return}
+  $('#lm').textContent='Please wait...';CLOUD.Z.signInWithEmailAndPassword(CLOUD.auth,em,pw).catch(authErr)};
+$('#lpw').onkeydown=e=>{if(e.key==='Enter')$('#lin').click()};
+$('#so').onclick=()=>{if(CLOUD.Z&&CLOUD.user&&confirm('Sign out on this device?'))CLOUD.Z.signOut(CLOUD.auth)};
+function startSync(){
+  if(CLOUD.on)return;const F=CLOUD.F,fs=CLOUD.fs;CLOUD.on=true;
+  COLLS.forEach(c=>{let first=true;
+    CLOUD.unsubs.push(F.onSnapshot(F.collection(fs,CN[c]),snap=>{
+      if(snap.metadata.hasPendingWrites)return;
+      const items=snap.docs.map(d=>d.data()),cur={};items.forEach(x=>{cur[x.id]=JSON.stringify(x)});CLOUD.last[c]=cur;
+      if(first){first=false;const extra=db[c].filter(x=>!(x.id in cur));db[c]=items.concat(extra);persist();if(extra.length)cloudPush()}
+      else db[c]=items;
+      persist();cs('Synced');refreshUI()},cloudErr))});
+  cs('Synced');
+}
+function stopSync(){CLOUD.unsubs.forEach(f=>f());CLOUD.unsubs=[];CLOUD.on=false;CLOUD.last={}}
+async function cloudStart(){
+  const cfg=fbCfg();
+  try{cs('Connecting...');const B='https://www.gstatic.com/firebasejs/10.12.2/';
+    const A=await import(B+'firebase-app.js'),F=await import(B+'firebase-firestore.js'),Z=await import(B+'firebase-auth.js');
+    const app=A.initializeApp(cfg,'hhTransport');let fs;
+    try{fs=F.initializeFirestore(app,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})})}catch(e){fs=F.getFirestore(app)}
+    CLOUD.F=F;CLOUD.fs=fs;CLOUD.Z=Z;CLOUD.auth=Z.getAuth(app);
+    Z.onAuthStateChanged(CLOUD.auth,u=>{CLOUD.user=u;
+      if(u){$('#login').style.display='none';$('#lpw').value='';$('#lm').textContent='';startSync()}
+      else{stopSync();$('#login').style.display='flex';cs('Signed out')}});
+  }catch(e){cloudErr(e)}
+}
+function cloudPush(){
+  if(!CLOUD.on)return;const F=CLOUD.F,fs=CLOUD.fs,ops=[];
+  COLLS.forEach(c=>{const cur={},last=CLOUD.last[c]||{};db[c].forEach(x=>{cur[x.id]=JSON.stringify(x)});
+    Object.keys(cur).forEach(id=>{if(last[id]!==cur[id])ops.push({r:F.doc(fs,CN[c],id),d:JSON.parse(cur[id])})});
+    Object.keys(last).forEach(id=>{if(!(id in cur))ops.push({r:F.doc(fs,CN[c],id)})});
+    CLOUD.last[c]=cur});
+  if(!ops.length)return;cs('Syncing...');
+  for(let i=0;i<ops.length;i+=100){const b=F.writeBatch(fs);ops.slice(i,i+100).forEach(o=>{if(o.d)b.set(o.r,o.d);else b.delete(o.r)});b.commit().then(()=>cs('Synced')).catch(cloudErr)}
+}
+
+load();render();lockIfPin();cloudStart();
+</script>
+</body>
+</html>
