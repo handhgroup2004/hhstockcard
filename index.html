@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>H&H Hardware Stock Card</title>
-<meta name="claude:search" content="Stock card for a hardware shop. Shows the balance of each product (cements, wire, wheelbarrows, lime). Take a photo of the daily sales summary and it reads the sales and deducts them from stock, after you review. Also lets you receive stock and adjust counts, with a movement history.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#b4361c">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#6b6a64;--ln:#e3e1d9;--ac:#b4361c;--acx:#fff;--ok:#1f7a4d;--warn:#c27a00;--bad:#b4361c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -30,12 +33,18 @@ h2{font-size:15px;margin:22px 0 4px}
 #lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center}
 #lock[hidden]{display:none}
 #lock input{font-size:24px;text-align:center;width:180px;letter-spacing:6px}
+#login{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px;text-align:center}
+#login[hidden]{display:none}
+#login input{width:100%;max-width:300px;font-size:17px;text-align:center}
+#login .btn{width:100%;max-width:300px}
+#sync{font-size:12px}
+.lnk{background:none;border:0;color:var(--mut);text-decoration:underline;cursor:pointer;font-size:13px}
 </style>
 </head>
 <body>
 <main>
 <h1>H&amp;H Hardware: Stock Card</h1>
-<div class="sub">Cement Depot, Limbe</div>
+<div class="sub">Cement Depot, Limbe · <span id="sync">starting…</span></div>
 <input type="file" id="pic" accept="image/*" capture="environment" hidden>
 <input type="file" id="pic2" accept="image/*" capture="environment" hidden>
 <button class="btn pri" id="snap">📷 Update from sales summary photo</button>
@@ -50,10 +59,21 @@ h2{font-size:15px;margin:22px 0 4px}
 <div id="log" class="mut">Nothing yet.</div>
 <h2>Backup &amp; security</h2>
 <div class="row"><button class="btn sp" id="bk">⬇ Download backup</button><button class="btn sp" id="rs">⬆ Restore backup</button></div>
-<div class="row" style="margin-top:8px"><button class="btn sp" id="pn">🔒 PIN</button></div>
+<div class="row" style="margin-top:8px"><button class="btn sp" id="pn">🔒 PIN</button><button class="btn sp" id="so">↪ Sign out</button></div>
 <input type="file" id="rsf" accept=".json,application/json" hidden>
-<div id="lock" hidden><b style="font-size:20px">H&amp;H Hardware</b><div class="mut">Enter your PIN</div><input type="password" id="lp" inputmode="numeric" maxlength="6"><button class="btn pri" id="lgo" style="width:180px">Unlock</button><div id="le" style="color:var(--bad)"></div><div class="mut">Forgot your PIN? Ask Claude to remove the PIN screen.</div></div>
+<div id="lock" hidden><b style="font-size:20px">H&amp;H Hardware</b><div class="mut">Enter your PIN</div><input type="password" id="lp" inputmode="numeric" maxlength="6"><button class="btn pri" id="lgo" style="width:180px">Unlock</button><div id="le" style="color:var(--bad)"></div><button class="lnk" id="lso">Forgot your PIN? Sign out and sign in with your password</button></div>
+<div id="login" hidden><b style="font-size:22px">H&amp;H Hardware</b><div class="mut">Sign in to open the stock card</div>
+<input type="email" id="lem" placeholder="Email" autocomplete="username" autocapitalize="off">
+<input type="password" id="lpw" placeholder="Password" autocomplete="current-password">
+<button class="btn pri" id="lin">Sign in</button>
+<div id="lerr" style="color:var(--bad);min-height:20px"></div>
+<button class="lnk" id="lrs">Forgot password? Email me a reset link</button></div>
 </main>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+<script src="firebase-config.js"></script>
 <script>
 const DEF=[["Duracrete Cement 32.5",39000],["Njati Cement 32.5",39000],["Supaset Cement 32.5",45000],["Brickforce Wire 9\"",6500],["Meshwire A98 x 30m x 4mm",480000],["Heavy Duty Wheelbarrow",0],["Lasher Wheelbarrows",0],["Hydrated Lime",30000]];
 let S={items:DEF.map(([n,p])=>({n,p,s:0,low:10})),log:[]};
@@ -64,23 +84,82 @@ const fmt=n=>Number(n).toLocaleString('en-US');
 const today=()=>new Date().toISOString().slice(0,10);
 function say(t,bad){const m=$('#msg');m.textContent=t;m.style.color=bad?'var(--bad)':'';}
 
+/* ===== Hosted-app plumbing: Firebase login, Firestore sync, AI photo reading ===== */
+firebase.initializeApp(FIREBASE_CONFIG);
+const auth=firebase.auth(),fs=firebase.firestore(),fns=firebase.functions();
+fs.enablePersistence({synchronizeTabs:true}).catch(()=>{});
+const readFn=fns.httpsCallable('readStockPhoto',{timeout:120000});
+const b64=b=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=()=>rej(new Error('Could not read the photo.'));r.readAsDataURL(b)});
+const platform={use:async n=>{
+  if(n==='db')return {doc:p=>{const[c,d]=p.split('/');return fs.collection(c).doc(d)}};
+  if(n==='sample')return {
+    limits:async()=>({images:{maxCount:5}}),
+    json:async(prompt,o={})=>{
+      const images=await Promise.all((o.images||[]).map(b64));
+      try{const r=await readFn({prompt,images});return r.data.result}
+      catch(e){
+        const m=e&&e.code||'';
+        if(m.includes('unauthenticated'))throw new Error('Please sign in again.');
+        if(m.includes('resource-exhausted'))throw new Error('Too many photos read just now. Wait a minute and try again.');
+        throw new Error((e&&e.message)||'Could not read the photo. Try again with better light.');
+      }
+    }};
+  if(n==='downloads')return {save:async({filename,data})=>{
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+    a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}};
+  return null;
+}};
+function setSync(t,bad){const e=$('#sync');if(e){e.textContent=t;e.style.color=bad?'var(--bad)':'var(--mut)'}}
+let unsub=null;
+
 function save(){
   S.log=S.log.slice(0,300);
   try{localStorage.setItem('hh_stock',JSON.stringify(S))}catch(e){}
-  if(dbDoc)dbDoc.set(JSON.parse(JSON.stringify(S))).catch(()=>say('Could not save online. Saved on this phone only.',1));
+  if(dbDoc){setSync('Saving…');dbDoc.set(JSON.parse(JSON.stringify(S))).then(()=>setSync('✓ Synced')).catch(()=>{setSync('Not synced',1);say('Could not save online. Saved on this phone only.',1)});}
 }
+const clean=s=>({items:(s.items||[]).map(i=>({n:String(i.n),p:Number(i.p)||0,s:Number(i.s)||0,low:Number(i.low)||10})),log:(s.log||[]).map(l=>({d:String(l.d),t:String(l.t),n:String(l.n),q:Number(l.q)||0}))});
+function startSync(){
+  if(unsub)return;
+  const db=fs.collection('stock').doc('main');dbDoc=db;
+  unsub=db.onSnapshot({includeMetadataChanges:true},snap=>{
+    if(!snap.exists){if(!snap.metadata.fromCache)save();return}
+    if(snap.metadata.hasPendingWrites){setSync('Saving…');return}
+    S=clean(snap.data());
+    try{localStorage.setItem('hh_stock',JSON.stringify(S))}catch(e){}
+    render();
+    setSync(snap.metadata.fromCache?'Offline: showing saved copy':'✓ Synced',snap.metadata.fromCache);
+  },err=>{setSync('Not synced',1);say(err&&err.code==='permission-denied'?'This account is not allowed to open the stock card.':'Could not reach the online copy. Working from this phone.',1)});
+}
+function stopSync(){if(unsub)unsub();unsub=null;dbDoc=null}
 async function load(){
-  try{const b=localStorage.getItem('hh_stock');if(b)S=JSON.parse(b)}catch(e){}
+  try{const b=localStorage.getItem('hh_stock');if(b)S=clean(JSON.parse(b))}catch(e){}
   render();
-  try{
-    const db=await claude.use('db');
-    if(!db)return;
-    dbDoc=db.doc('stock/main');
-    const snap=await dbDoc.get();
-    if(snap.exists&&!snap.metadata.fromCache){S=JSON.parse(JSON.stringify(snap.data()));render();}
-    else if(!snap.exists&&S.log.length){save();}
-  }catch(e){dbDoc=null}
+  auth.onAuthStateChanged(u=>{
+    if(u){$('#login').hidden=true;startSync();lockIfPin()}
+    else{stopSync();$('#login').hidden=false;setSync('signed out')}
+  });
 }
+const loginErr=e=>({'auth/invalid-credential':'Wrong email or password.','auth/wrong-password':'Wrong email or password.','auth/user-not-found':'Wrong email or password.','auth/invalid-email':'That email does not look right.','auth/too-many-requests':'Too many tries. Wait a few minutes.','auth/network-request-failed':'No internet connection.'}[e&&e.code]||'Could not sign in. Try again.');
+$('#lin').onclick=async()=>{
+  $('#lerr').textContent='';$('#lerr').style.color='var(--bad)';
+  try{await auth.signInWithEmailAndPassword($('#lem').value.trim(),$('#lpw').value);$('#lpw').value=''}
+  catch(e){$('#lerr').textContent=loginErr(e)}
+};
+$('#lpw').onkeydown=e=>{if(e.key==='Enter')$('#lin').click()};
+$('#lrs').onclick=async()=>{
+  const em=$('#lem').value.trim();
+  if(!em){$('#lerr').textContent='Type your email above first.';return}
+  try{await auth.sendPasswordResetEmail(em);$('#lerr').style.color='var(--ok)';$('#lerr').textContent='Reset link sent. Check your email.'}
+  catch(e){$('#lerr').style.color='var(--bad)';$('#lerr').textContent=loginErr(e)}
+};
+async function signOut(){
+  stopSync();
+  try{localStorage.removeItem('hh_pin');localStorage.removeItem('hh_stock')}catch(e){}
+  S={items:DEF.map(([n,p])=>({n,p,s:0,low:10})),log:[]};render();
+  $('#lock').hidden=true;$('#panel').innerHTML='';
+  await auth.signOut();
+}
+$('#so').onclick=signOut;$('#lso').onclick=signOut;
 
 function render(){
   $('#list').innerHTML=S.items.map((it,i)=>{
@@ -121,7 +200,7 @@ $('#pic').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   say('Reading the sales summary…');
   try{
-    const sample=await claude.use('sample');
+    const sample=await platform.use('sample');
     if(!sample)throw new Error('Photo reading is not available here. Open this page inside Claude.');
     const lim=await sample.limits();
     if(!lim.images)throw new Error('Photo reading is not available for this account.');
@@ -161,7 +240,7 @@ $('#pic2').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   say('Reading the invoice…');
   try{
-    const sample=await claude.use('sample');
+    const sample=await platform.use('sample');
     if(!sample)throw new Error('Photo reading is not available here. Open this page inside Claude.');
     const lim=await sample.limits();
     if(!lim.images)throw new Error('Photo reading is not available for this account.');
@@ -219,7 +298,7 @@ $('#pic3').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
   say('Reading the stock sheet…');
   try{
-    const sample=await claude.use('sample');
+    const sample=await platform.use('sample');
     if(!sample)throw new Error('Sheet reading is not available here. Open this page inside Claude.');
     const base=`This is a hardware shop's physical stock take sheet. List each product with the quantity COUNTED. Match each to exactly one name from this list: ${JSON.stringify(S.items.map(i=>i.n))}. Return ONLY a JSON array like [{"product":"<exact name from list, or null if no match>","counted":<number>,"unit":"<unit as written, e.g. bags, tons, pcs>","raw":"<line as written>"}]. Do not guess counts you cannot read. If it is not a stock sheet return [].`;
     let res;
@@ -313,7 +392,7 @@ async function readMany(id){
   if(!files.length)return;
   say(`Reading ${files.length} photo${files.length>1?'s':''}…`);$('#panel').innerHTML='';
   try{
-    const sample=await claude.use('sample');
+    const sample=await platform.use('sample');
     if(!sample)throw new Error('Photo reading is not available here. Open this page inside Claude.');
     const lim=await sample.limits();
     if(!lim.images)throw new Error('Photo reading is not available for this account.');
@@ -333,7 +412,7 @@ async function readMany(id){
 $('#bk').onclick=async()=>{
   const data=JSON.stringify({app:'hh-stock',saved:new Date().toISOString(),S},null,1);
   try{
-    const d=await claude.use('downloads');
+    const d=await platform.use('downloads');
     if(!d)throw new Error('none');
     await d.save({filename:`hh-stock-backup-${today()}.json`,data});
     say('Backup saved. Keep the file safe (for example send it to yourself on WhatsApp).');
@@ -381,8 +460,8 @@ $('#pn').onclick=()=>{
     catch(e){say('Could not save the PIN on this phone.',1)}
   };
 };
-lockIfPin();
 load();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
 </html>
